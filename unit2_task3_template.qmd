@@ -1,0 +1,135 @@
+---
+title: "Client Report - Missing values"
+subtitle: "Unit 2 Task 3"
+author: "me"
+format:
+  html:
+    self-contained: true
+    page-layout: full
+    title-block-banner: true
+    toc: true
+    toc-depth: 3
+    toc-location: body
+    number-sections: false
+    html-math-method: katex
+    code-fold: true
+    code-summary: "Show the code"
+    code-overflow: wrap
+    code-copy: hover
+    code-tools:
+        source: false
+        toggle: true
+        caption: See code
+execute: 
+  warning: false
+    
+---
+
+```{python}
+import json
+import polars as pl
+import requests #new for reading in JSON
+import io       #new for reading in JSON
+import numpy as np
+from lets_plot import *
+
+LetsPlot.setup_html(isolated_frame=True)
+```
+
+
+```{python}
+url = "https://raw.githubusercontent.com/byuidatascience/data4missing/master/data-raw/flights_missing/flights_missing.json"
+response = requests.get(url)
+df = pl.read_json(io.BytesIO(response.content))
+```
+
+## QUESTION 1
+
+1. __Convert values to missing__ Start with a fresh copy of the flights dataset by reading it in from the link provided above (as opposed to starting with the dataset you ended with in the last assignment). Identify data values that are problematic, non-sense or impossible and change them to be missing. In your report include one record example (one row) from your clean data, in the raw JSON format. Your example should display at least one missing value so that we can verify it was done correctly. (Note: JSON will convert NaN's to null). Describe your process for finding values that needed to be changed, and how you changed them.
+
+There were rows that had far outlier and string data when it should have been using an integer (-999 and 1500+)
+
+_AI use reflection_
+**none**
+
+```{python}
+# Include and execute your code here
+q1 = df.with_columns(
+  pl.col('num_of_delays_carrier')
+    .replace('1500+', None)
+    .cast(pl.Int64)
+    .alias('num_of_delays_carrier'),
+  pl.col('num_of_delays_late_aircraft')
+    .replace(-999, None)
+    .alias('num_of_delays_late_aircraft')
+)
+one_row = (
+  q1
+  .filter(
+    pl.any_horizontal(
+      pl.col('num_of_delays_carrier').is_null(),
+      pl.col('num_of_delays_late_aircraft').is_null()
+    )
+  )
+  .head(1)
+  .to_dicts()
+)
+print(json.dumps(one_row))
+```
+
+## QUESTION 2
+
+2. __Filling in missing data__ For all the "minutes_delayed" columns, fill in any missing values with the median of that column. For the "num_of" columns, fill in missing values with that column's mean.
+
+_Nothing to write/report for this question_
+
+_AI use reflection_
+**no ai use**
+
+```{python}
+# Include and execute your code here
+q2 = q1.with_columns(
+  pl.col('^num_of_.*$').fill_null(strategy = 'mean'),
+  pl.col('^minutes_delayed_.*$').fill_null(pl.col('^minutes_delayed_.*$').median())
+)
+```
+
+## QUESTION 3
+ 
+3. __Display a histogram for num_of_delays_carrier and for minutes_delayed_nas (2 separate histograms in total). Comment on the shape of each one. Also report the mean of each of these columns now that missing values have been filled in.__
+
+Both sets of data have large spikes where the null data was inserted. in the carrier plot the spike of data is right on the mean of the set since we inserted it into the mean. in the nas since it was under minutes delayed insteaad of num of delays it was inserted into the median and happens to be slightly below the mean for the set
+
+_AI use reflection_
+**no ai use**
+
+```{python}
+# Include and execute your code here
+carrier_mean = q2.select('num_of_delays_carrier').mean()
+nas_mean = q2.select('minutes_delayed_nas').mean()
+q31 = (ggplot(
+  q2,
+  aes(x = "num_of_delays_carrier"))
+  + geom_histogram(bins = 250)
+)
+q31
+```
+
+```{python}
+q32 = (ggplot(
+  q2,
+  aes(x = "minutes_delayed_nas"))
+  + geom_histogram(bins = 100)
+  + labs( 
+    title = "Distribution of NAS Minutes Delayed",
+    x = "NAS Delay Minutes",
+    y = "Number of flight records"
+  )
+)
+q32
+```
+
+```{python}
+print(f"carrier mean: {carrier_mean}")
+print(f"NAS Mean: {nas_mean}")
+```

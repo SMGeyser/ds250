@@ -1,0 +1,94 @@
+---
+title: "Unit 1 task 3 stuff"
+author: "Arthur ^\(-_-)/^"
+---
+```{python}
+import polars as pl
+import numpy as np
+import io
+import requests
+import urllib3
+from lets_plot import *
+
+LetsPlot.setup_html(isolated_frame=True)
+```
+
+Each row represents one name and year. The state columns
+contain counts, and `Total` is the national count.
+
+```{python}
+urllib3.disable_warnings()
+
+url = "https://posit.byui.edu/content/0d43d66f-d3b7-4c43-8c36-52e3ed69e7f1/names_year_csv.csv"
+
+response = requests.get(url, verify=False)
+response.raise_for_status()
+
+df = pl.read_csv(io.BytesIO(response.content))
+df
+```
+
+# Some useful checks
+```{python}
+df.shape
+df.columns
+df.schema
+```
+
+# filtering for david
+
+```{python}
+david = (
+    df.filter(
+        (pl.col("name") == "David") & 
+        (pl.col("year") >= 1980))
+)
+david.head()
+```
+
+# add a new column by summing selected column
+use `sum_horizontal` when the addition happens across columns in the same row.
+
+```{python}
+sumDavid = david.with_columns(
+    pl.sum_horizontal(
+        pl.col(["ID","UT"]).fill_null(0)
+    )
+    .alias("ID_UT_David_Total")
+)
+sumDavid.head()
+sumDavid.select(["ID","UT","ID_UT_David_Total"])
+```
+
+# making a proportion
+use `pl.when` when the denominator might be zero
+
+```{python}
+prop_david = sumDavid.with_columns(
+    pl.when(pl.col("Total")>0)
+    .then(pl.col("ID_UT_David_Total")/pl.col("Total"))
+    .otherwise(None)
+    .alias("ID_UT_Prop")
+)
+prop_david.head()
+```
+
+```{python}
+plot_david = (
+    ggplot(data = prop_david)
+        + geom_line(aes(x="year", y="ID_UT_Prop"), color= "black")
+        + scale_x_continuous(format='d')
+        + scale_y_continuous(format='.2%')
+)
+plot_david
+```
+
+
+```{python}
+olivia_states = (
+    df.filter(pl.col("name") == "Olivia")
+    .with_columns(
+        pl.sum_horizontal(pl.col())
+    )
+)
+```

@@ -1,0 +1,140 @@
+Class Code-a-Long
+---
+title: "Untitled"
+format: html
+---
+
+Load libraries and load in data
+
+```{python}
+import numpy as np
+import polars as pl
+import requests
+import io 
+from lets_plot import *
+LetsPlot.setup_html(isolated_frame=True)
+
+url = "https://byui-cse.github.io/cse110-course/lesson11/life-expectancy.csv"
+
+df = pl.read_csv(url)
+```
+
+
+REVIEW EXERCISE:
+Just look at the United States, rename the last column to "Life".
+
+```{python}
+usa = (
+       df.filter(pl.col('Entity') == 'United States')
+         .rename({'Life expectancy (years)': 'Life'})
+      )
+```
+Now to create a plot. Try watching these videos for a quick into to ggplot: 
+https://youtu.be/uiTc55clwuA 
+
+https://youtu.be/PiY9hwOkL8U
+
+# Plotting a basic histogram
+```{python}
+(
+    ggplot(data = usa)
+        + geom_histogram(mapping = aes(x = 'Life'))
+)
+```
+
+# Task 1 USA life expectancy 
+
+```{python}
+(
+    ggplot(data = usa)
+        + geom_line(mapping = aes(x = 'Year', y = 'Life')) 
+        + scale_x_continuous(limits = [1900, 2000]
+
+        )
+)
+```
+# Task 2
+requires some extra "markings". Marking used to enhance your plot and draw attention to certain things. When I evaluate a plot, here are some key questions:
+
+- What do you notice?
+- What do you wonder?
+- How does this relate to you/your community?
+- It's fun to try and come up with a catchy headline to capture the main idea/message or feature of a graph.
+
+These can be guiding questions to determine what additional markings might be helpful. What do you notice in this graph?
+
+```{python}
+p = (
+    ggplot(data = usa,) 
+           + geom_line(mapping = aes(x = 'Year', y = 'Life')) 
+           + scale_x_continuous(limits = [1900, 2000], format = 'd', breaks = list(range(1900, 2000,10)))
+           + geom_rect(xmin = 1915, xmax = 1920, ymin = 45, ymax = 60, fill = 'red', alpha = .2)
+           + geom_text(x = 1926, y = 45, label = "Spanish Flu/WWI", color = 'red', hjust = 0)
+           + geom_segment(x = 1925, xend = 1920, y = 45, yend = 45, arrow = arrow())
+           + geom_vline(xintercept = 1943, color = "blue", linetype = 2)
+           + geom_text(x = 1945, y = 65, label = "Last Decrease in 1943", color = 'blue', hjust = 0, angle = 270)
+           + labs(title = "United States...War, what is it good for?", y = "Life Expectancy in Years")
+
+)
+p
+```
+
+# filtering
+```{python}
+three = (
+    df.filter(pl.col("Entity").is_in(["United States", "France", "Japan"]))
+    .rename({"Life expectancy (years)": "Life"})
+)
+```
+
+
+```{python}
+p = (
+    ggplot(data = three,
+    mapping = aes(x = "Year", y = "Life", color = "Entity"))
+    + geom_line()
+)
+p + theme_classic()
+```
+
+# Custom satuff
+
+## layer order
+background layers (rectangles and shading)
+- these go first so they don't cover your data
+
+data
+- main data layers
+
+highlights layers (optional)
+
+Annotation connectors
+- arrows, etc.
+
+Annotation Text
+- text, labels
+
+Tips that are sometimes handy
+- **`inherit_aes = False` is critiacal** for annotations/backgrounds
+- **Legends get messy** when layers inherit mappings unintentionally
+- **use light colors instead of fighting alpha** (more predictable in Lets-Plot)
+
+# A try hard example
+
+```{python}
+p = (
+    data = three,
+    mapping = aes(x ="Year", y = "Life")
+)
+
+```
+
+
+```{python}
+df.columns
+df.shape
+df.estimated_size()
+df.head(10)
+df.tail()
+print(df.describe())
+```
