@@ -30,7 +30,20 @@ import polars as pl
 import numpy as np
 from lets_plot import *
 import polars.selectors as cs
-# add the additional libraries you need to import for ML here
+
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import make_pipeline
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    classification_report,
+)
 
 LetsPlot.setup_html(isolated_frame=True)
 
@@ -109,40 +122,248 @@ df = pl.read_csv(data_url, skip_rows=12, has_header=False, new_columns = new_nam
 
 ## Executive Summary
 
-_type your write-up and analysis here_
+This report tests whether Star Wars survey answers can predict household income of $50,000 or more. The data includes 835 people who saw at least one film. I compared a decision tree, random forest, and logistic regression model.
+
+- The best model is the one with the highest weighted F1 score on the 20% test set.
+- The importance graphs show which answers mattered most in the tree models.
+- Recommendation: use the best model only to explore survey patterns, not to make decisions about people.
+- **Stretch completed:** I encoded location, removed the original location column, and added a third validation chart.
 
 
 
 ## Methods
 
-_type your report here, you will likely want multiple code chunks and text intermingled_
+I cleaned the two-row header and kept respondents who reported seeing at least one episode. This left 835 rows. The episode-viewing and movie-ranking graphs were used to check that the data matched the article.
+
+I changed age, education, income, and favorability answers into numbers. Age and income use the lower end of each range, education uses estimated years, and favorability uses a 0–100 scale. Missing numbers were replaced with the column mean, and missing text was labeled `Missing`. No separate outlier treatment was used because the numeric values came from survey categories.
+
+The target is whether reported income was at least $50,000. Rows without income were removed. I encoded location for the stretch task and one-hot encoded the other text variables. I removed email, respondent ID, and income fields from the predictors to avoid target leakage.
 
 _AI use reflection_
-**Link** to the original chat:
-**The Process** How exactly did you use the tool?
-**The Impact**  How did using AI impact your learning?
+**no use**
 
 ```{python}
-# Include and execute your code here
+# Keep people who reported seeing at least one of the six Star Wars films.
+df_seen = df.filter(
+    pl.any_horizontal(cs.starts_with("seen_Episode_").is_not_null())
+)
+
+print("Respondents who saw at least one film:", df_seen.height)
+
+# Two checks that reproduce the patterns used in the article.
+episode_cols = [col for col in df_seen.columns if col.startswith("seen_Episode_")]
+seen_counts = (
+    df_seen.select([
+        pl.col(col).is_not_null().sum().alias(col.replace("seen_", ""))
+        for col in episode_cols
+    ])
+    .unpivot(variable_name="episode", value_name="respondents")
+)
+
+ggplot(seen_counts, aes(x="episode", y="respondents")) + \
+    geom_bar(stat="identity", fill="#4E79A7") + \
+    labs(
+        title="Respondents Who Have Seen Each Star Wars Episode",
+        x="Episode",
+        y="Number of respondents"
+    )
+
+rank_cols = [col for col in df_seen.columns if col.startswith("rank_Episode_")]
+movie_ranks = (
+    df_seen.select([
+        pl.col(col).cast(pl.Float64, strict=False).mean().alias(col.replace("rank_", ""))
+        for col in rank_cols
+    ])
+    .unpivot(variable_name="episode", value_name="mean_rank")
+    .sort("mean_rank")
+)
+
+ggplot(movie_ranks, aes(x="episode", y="mean_rank")) + \
+    geom_bar(stat="identity", fill="#59A14F") + \
+    labs(
+        title="Average Star Wars Movie Ranking",
+        subtitle="Lower rankings indicate a more preferred movie",
+        x="Episode",
+        y="Average rank"
+    )
+
+# Create numeric versions of the range and favorability responses.
+edu_map = {
+    "Less than high school degree": 9,
+    "High school degree": 12,
+    "Some college or Associate degree": 14,
+    "Bachelor degree": 16,
+    "Graduate degree": 19,
+}
+
+fav_map = {
+    "Very favorably": 100,
+    "Somewhat favorably": 60,
+    "Neither favorably nor unfavorably (neutral)": 50,
+    "Unfamiliar (N/A)": 50,
+    "Somewhat unfavorably": 40,
+    "Very unfavorably": 0,
+}
+
+fav_cols = [col for col in df_seen.columns if col.startswith("fav_")]
+fav_numeric_exprs = [
+    pl.col(col).replace_strict(fav_map, default=None).cast(pl.Float64).alias(f"{col}_num")
+    for col in fav_cols
+]
+
+df_prep = (
+    df_seen
+    .with_columns(
+        pl.col("age").str.extract(r"(\d{2})", group_index=1).cast(pl.Float64).alias("age_num"),
+        pl.col("education").replace_strict(edu_map, default=None).cast(pl.Float64).alias("education_num"),
+        pl.col("household_income")
+          .str.extract(r"\$([\d,]+)", group_index=1)
+          .str.replace_all(",", "")
+          .cast(pl.Float64)
+          .alias("income_num"),
+        *fav_numeric_exprs,
+    )
+    .with_columns(
+        (pl.col("income_num") >= 50000).alias("income_50k_plus"),
+        pl.col("location").fill_null("Missing").cast(pl.Categorical).to_physical().cast(pl.Int64).alias("location_num"),
+    )
+    .filter(pl.col("income_50k_plus").is_not_null())
+    .drop(["age", "education", "household_income", "location", *fav_cols], strict=False)
+)
+
+# Do not give the model identifying fields or the income values used to create the target.
+model_data = df_prep.drop(
+    ["income_50k_plus", "income_num", "email", "respondentid", "seen_any"],
+    strict=False,
+)
+
+numeric_cols = model_data.select(cs.numeric()).columns
+string_cols = model_data.select(cs.string()).columns
+
+model_data = (
+    model_data
+    .with_columns([
+        pl.col(col).fill_null(pl.col(col).mean()).alias(col)
+        for col in numeric_cols
+    ])
+    .with_columns([
+        pl.col(col).fill_null("Missing").alias(col)
+        for col in string_cols
+    ])
+)
+
+# One-hot encoding changes text responses into 0/1 feature columns.
+X = model_data.to_dummies(columns=string_cols)
+y = df_prep.select("income_50k_plus").to_series()
+
+print("Model rows and columns:", X.shape)
+df_prep.select("income_50k_plus", "age_num", "education_num", "location_num").head()
 
 
 ```
 
 ## Results
 
-_type your report here, you will likely want multiple code chunks and text intermingled_
+All models use the same stratified test set. Accuracy shows overall correctness. Weighted precision, recall, and F1 summarize performance across both income groups. The classification reports show these measures for each group.
+
+I recommend the model with the highest weighted F1 score. F1 balances precision and recall. The decision tree is easy to explain, the random forest can find more complex patterns, and logistic regression is the baseline.
 
 _AI use reflection_
-**Link** to the original chat:
-**The Process** How exactly did you use the tool?
-**The Impact**  How did using AI impact your learning?
+**didnt use**
 
 ```{python}
-# Include and execute your code here
+# Use the same test respondents for all three models.
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    random_state=42,
+    stratify=y,
+)
+
+decision_tree = DecisionTreeClassifier(random_state=42, max_depth=4)
+random_forest = RandomForestClassifier(n_estimators=500, random_state=42)
+logistic_model = make_pipeline(
+    StandardScaler(),
+    LogisticRegression(max_iter=5000, random_state=42),
+)
+
+decision_tree.fit(X_train, y_train)
+random_forest.fit(X_train, y_train)
+logistic_model.fit(X_train, y_train)
+
+pred_tree = decision_tree.predict(X_test)
+pred_forest = random_forest.predict(X_test)
+pred_logistic = logistic_model.predict(X_test)
+
+def model_metrics(model_name, y_true, y_pred):
+    return {
+        "model": model_name,
+        "accuracy": accuracy_score(y_true, y_pred),
+        "precision_weighted": precision_score(y_true, y_pred, average="weighted", zero_division=0),
+        "recall_weighted": recall_score(y_true, y_pred, average="weighted", zero_division=0),
+        "f1_weighted": f1_score(y_true, y_pred, average="weighted", zero_division=0),
+    }
+
+metrics_table = (
+    pl.DataFrame([
+        model_metrics("Decision Tree", y_test, pred_tree),
+        model_metrics("Random Forest", y_test, pred_forest),
+        model_metrics("Logistic Regression", y_test, pred_logistic),
+    ])
+    .sort("f1_weighted", descending=True)
+)
+
+metrics_table
+
+print("Decision Tree classification report")
+print(classification_report(y_test, pred_tree, zero_division=0))
+print("Random Forest classification report")
+print(classification_report(y_test, pred_forest, zero_division=0))
+print("Logistic Regression classification report")
+print(classification_report(y_test, pred_logistic, zero_division=0))
 
 
 ```
 
-## Results
+The feature-importance graphs show which responses were most useful to the tree models. They show prediction patterns, not causes of income.
 
-_type your report here_
+```{python}
+tree_importance = (
+    pl.DataFrame({
+        "feature": X_train.columns,
+        "importance": decision_tree.feature_importances_,
+    })
+    .sort("importance", descending=True)
+)
+
+forest_importance = (
+    pl.DataFrame({
+        "feature": X_train.columns,
+        "importance": random_forest.feature_importances_,
+    })
+    .sort("importance", descending=True)
+)
+
+ggplot(tree_importance.head(10).sort("importance"), aes(x="importance", y="feature")) + \
+    geom_bar(stat="identity", fill="#F28E2B") + \
+    labs(
+        title="Decision Tree Feature Importance",
+        x="Importance",
+        y="Feature"
+    )
+
+ggplot(forest_importance.head(10).sort("importance"), aes(x="importance", y="feature")) + \
+    geom_bar(stat="identity", fill="#E15759") + \
+    labs(
+        title="Random Forest Feature Importance",
+        x="Importance",
+        y="Feature"
+    )
+```
+
+## Conclusion
+
+Star Wars responses provide some information about whether income is at least $50,000. The best model can describe patterns in this survey, but it should not be used to judge people.
+
+The income data is self-reported, and the survey is not representative of a hiring population. Future work should test the model on new data, check fairness across groups, and collect better income data. The importance graphs should not be used for causal claims.
